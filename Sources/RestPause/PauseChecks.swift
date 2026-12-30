@@ -60,6 +60,48 @@ extension AppDelegate {
         time = base.addingTimeInterval(140); toggle()
         check("resume restores pending one-minute warning", session.elapsed == 120 && warning?.isVisible == true)
 
+        // Deliver a single click through the window, as when another app is active.
+        func clickClose() {
+            guard let panel = warning,
+                  let button = panel.contentView?.subviews.compactMap({ $0 as? NSButton }).first(where: { $0.title == "关闭" }) else { return }
+            let point = button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
+            func event(_ type: NSEvent.EventType) -> NSEvent? {
+                NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                   windowNumber: panel.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1)
+            }
+            guard let down = event(.leftMouseDown), let up = event(.leftMouseUp) else { return }
+            NSApp.postEvent(up, atStart: true) // Ends the button's tracking loop.
+            panel.sendEvent(down)
+        }
+        let foreground = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        func focusUnchanged() -> Bool {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.2))
+            return !NSApp.isActive && NSApp.keyWindow == nil && NSWorkspace.shared.frontmostApplication?.processIdentifier == foreground
+        }
+        prepare(duration: 180)
+        let closing = warning
+        check("showing warning keeps focus in the current app", closing?.isVisible == true && focusUnchanged())
+        clickClose()
+        check("one click closes warning", closing?.isVisible == false && warning == nil)
+        check("closing keeps focus in the current app", focusUnchanged())
+        check("closing leaves timing unchanged", enabled && session.elapsed == 120 && session.restEnd == nil && item.button?.title == " 1")
+        time = base.addingTimeInterval(121); tick()
+        check("closed warning stays hidden while counting", session.elapsed == 121 && warning == nil)
+        toggle(); toggle(); tick()
+        check("closed warning stays hidden after pause and resume", enabled && session.elapsed == 121 && warning == nil)
+        toggleViewingMode(); toggleViewingMode()
+        check("closed warning stays hidden after viewing mode toggles", !session.viewingMode && warning == nil)
+        preview(); endRest(); tick()
+        check("closed warning stays hidden after ending a preview", session.elapsed == 121 && warning == nil)
+        for second in 122...179 { time = base.addingTimeInterval(Double(second)); tick() }
+        check("break does not start early after closing", session.restEnd == nil && warning == nil)
+        time = base.addingTimeInterval(180); tick()
+        check("break starts on time after closing", session.restEnd == time.addingTimeInterval(session.restDuration) && !windows.isEmpty)
+        time = base.addingTimeInterval(480); tick()
+        check("break ends normally", session.restEnd == nil && session.elapsed == 0 && windows.isEmpty)
+        for second in 481...601 { time = base.addingTimeInterval(Double(second)); tick() }
+        check("next round shows warning again", session.elapsed == 120 && warning?.isVisible == true)
+
         prepare(viewing: true, duration: 120)
         toggle()
         check("pause hides due viewing reminder", viewingReminder == nil)
