@@ -114,6 +114,8 @@ final class CoverWindow: NSWindow {
     var viewingReminder: NSPanel?
     var viewingReminderLabel: NSTextField?
     var warned = false
+    // Lasts for the whole work round, including pauses; cleared once progress returns to zero.
+    var warningDismissed = false
     var isPreview = false
     var savedSession: Session?
     var localMonitor: Any?
@@ -337,8 +339,8 @@ final class CoverWindow: NSWindow {
                 NSApp.terminate(nil); return
             }
         }
-        if session.elapsed == 0 { warned = false }
-        if enabled && !session.viewingMode && !locked && !suspended && idle < session.idleIndicatorDuration && session.restEnd == nil && session.elapsed >= session.workDuration - 60 && !warned {
+        if session.elapsed == 0 { warned = false; warningDismissed = false }
+        if enabled && !session.viewingMode && !locked && !suspended && idle < session.idleIndicatorDuration && session.restEnd == nil && session.elapsed >= session.workDuration - 60 && !warned && !warningDismissed {
             warned = true; showWarning()
         }
         if enabled && !locked && !suspended && session.viewingReminderDue {
@@ -566,9 +568,14 @@ final class CoverWindow: NSWindow {
         detail.textColor = .white.withAlphaComponent(0.65)
         detail.frame = NSRect(x: 24, y: 32, width: 352, height: 21)
         background.addSubview(detail)
+        let close = ReminderButton(title: "关闭", target: self, action: #selector(dismissWarning))
+        close.isBordered = false
+        close.frame = NSRect(x: 312, y: 108, width: 64, height: 32)
+        background.addSubview(close)
         panel.orderFrontRegardless()
         warning = panel
     }
+    @objc func dismissWarning() { warningDismissed = true; hideWarning() }
     func hideWarning() { warning?.orderOut(nil); warning = nil }
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         terminating = true

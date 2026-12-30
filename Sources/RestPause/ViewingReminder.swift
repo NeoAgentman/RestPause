@@ -1,6 +1,6 @@
 import AppKit
 
-private final class ReminderButton: NSButton {
+final class ReminderButton: NSButton {
     var primary = false
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override func draw(_ dirtyRect: NSRect) {
