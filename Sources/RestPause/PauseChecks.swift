@@ -14,15 +14,26 @@ extension AppDelegate {
             print("PAUSE \(label): \(passed ? "PASS" : "FAIL")")
             if !passed { failed = true }
         }
+        func pauseOptions() -> [NSMenuItem] {
+            item.menu?.items.first { $0.title == "暂停计时" }?.submenu?.items ?? []
+        }
+        func click(_ menuItem: NSMenuItem?) {
+            guard let menuItem, let action = menuItem.action else { check("menu item exists", false); return }
+            NSApp.sendAction(action, to: menuItem.target, from: menuItem)
+        }
+        func pause(_ minutes: Int) { click(pauseOptions().first { $0.title == "\(minutes) 分钟" }) }
+        func resumeItem() -> NSMenuItem? { item.menu?.items.first { $0.title.hasPrefix("继续计时") } }
+        func toggle() { if enabled { pause(15) } else { click(resumeItem()) } }
         func prepare(viewing: Bool = false, duration: TimeInterval = 3600) {
             hideWarning(); hideViewingReminder()
-            enabled = true; locked = false; displaysSleeping = false; warned = false
+            enabled = true; pauseEnd = nil; resumedAt = nil; rebuildMenu(); inputIdle = { 0 }
+            locked = false; displaysSleeping = false; warned = false
             session = Session(); session.workDuration = duration
             session.setViewingMode(viewing)
             time = base; tick()
             for second in 1...120 { time = base.addingTimeInterval(Double(second)); tick() }
         }
-        // Use the same selector as the real menu and the production tick path.
+        // Use the real menu items and the production tick path.
         prepare()
         toggle()
         check("pause retains 120 seconds and shows paused status", !enabled && session.elapsed == 120 && item.button?.title == " 暂停")
@@ -116,6 +127,51 @@ extension AppDelegate {
         check("pausing usage preserves an existing rest deadline", session.restEnd == end)
         time = base.addingTimeInterval(130); tick()
         check("existing rest completes while usage is paused", !enabled && session.restEnd == nil && session.elapsed == 0)
+
+        prepare()
+        check("menu offers 5, 10 and 15 minute pauses", pauseOptions().map(\.title) == ["5 分钟", "10 分钟", "15 分钟"])
+        for minutes in [5, 10, 15] {
+            prepare()
+            let end = 120 + Double(minutes * 60)
+            pause(minutes)
+            check("\(minutes) minute pause shows when it ends", resumeItem()?.title.contains("自动继续") == true)
+            time = base.addingTimeInterval(end - 1); tick()
+            check("\(minutes) minute pause holds until its limit", !enabled && session.elapsed == 120)
+            let stale = resumeItem()
+            time = base.addingTimeInterval(end); tick()
+            check("\(minutes) minute pause resumes on its own", enabled && session.elapsed == 120 && item.button?.title == " 58" && pauseOptions().count == 3)
+            click(stale)
+            check("resume item left open past the limit does not pause again", enabled)
+            time = base.addingTimeInterval(end + 1); tick()
+            check("counting continues after the \(minutes) minute pause", session.elapsed == 121)
+        }
+
+        prepare()
+        pause(5)
+        time = base.addingTimeInterval(180); click(resumeItem())
+        time = base.addingTimeInterval(200); pause(10)
+        time = base.addingTimeInterval(420); tick()
+        check("resuming early cancels the old limit", !enabled)
+        time = base.addingTimeInterval(800); tick()
+        check("a new pause uses its own limit", enabled)
+
+        prepare()
+        pause(10)
+        inputIdle = { time.timeIntervalSince(base) - 120 }
+        time = base.addingTimeInterval(720); tick()
+        check("inactivity during a pause keeps progress on automatic resume", enabled && session.elapsed == 120)
+        for second in 721...1019 { time = base.addingTimeInterval(Double(second)); tick() }
+        check("inactivity after resume counts from the resume", session.elapsed == 419)
+        time = base.addingTimeInterval(1020); tick()
+        check("a full break of inactivity after resume still resets", session.elapsed == 0 && !session.started)
+
+        prepare()
+        pause(5); screenLocked()
+        time = base.addingTimeInterval(420); tick()
+        check("limit reached while locked keeps progress", enabled && session.elapsed == 120)
+        time = base.addingTimeInterval(430); screenUnlocked(); tick()
+        time = base.addingTimeInterval(431); tick()
+        check("counting continues after unlock", session.elapsed == 121)
 
         hideWarning(); hideViewingReminder()
         cleanup()
