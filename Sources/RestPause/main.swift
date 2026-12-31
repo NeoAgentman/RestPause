@@ -109,6 +109,8 @@ final class CoverWindow: NSWindow {
     var suspended: Bool { systemSleeping || sessionInactive || displaysSleeping }
     var locked = false
     var enabled = true
+    var pauseEnd: Date?
+    var resumedAt: Date?
     var holdStart: Date?
     var warning: NSPanel?
     var viewingReminder: NSPanel?
@@ -314,7 +316,10 @@ final class CoverWindow: NSWindow {
     func tick() {
         defer { updateTimerInterval() }
         let now = currentTime()
-        let idle = inputIdle()
+        if let end = pauseEnd, now >= end { finishPause() }
+        let inputIdle = inputIdle()
+        // Inactivity during a pause must not clear progress when timing resumes on its own.
+        let idle = resumedAt.map { min(inputIdle, max(0, now.timeIntervalSince($0))) } ?? inputIdle
         let snapshot = activitySnapshot()
         if let asleep = snapshot.asleep { displaysSleeping = asleep }
         if let onConsole = snapshot.onConsole { sessionInactive = !onConsole }
@@ -322,7 +327,7 @@ final class CoverWindow: NSWindow {
         if model.emergencyUnlockDisabled { holdStart = nil }
         if let start = holdStart, now.timeIntervalSince(start) >= 3 { emergencyUnlock(); return }
         if enabled || session.restEnd != nil {
-            session.tick(now: now, active: !suspended && !locked, hasInput: idle < 2, idleDuration: idle)
+            session.tick(now: now, active: !suspended && !locked, hasInput: inputIdle < 2, idleDuration: idle)
             if !session.viewingMode && idle >= session.idleIndicatorDuration { hideWarning() }
         }
         if let end = session.restEnd {
@@ -377,7 +382,18 @@ final class CoverWindow: NSWindow {
         section("使用模式")
         let viewingToggle = add("观影模式", #selector(toggleViewingMode))
         viewingToggle.state = session.viewingMode ? .on : .off
-        _ = add(enabled ? "暂停计时" : "继续计时", #selector(toggle))
+        if enabled {
+            let pauseMenu = NSMenu()
+            add("暂停计时", nil).submenu = pauseMenu
+            for minutes in [5, 10, 15] {
+                let option = NSMenuItem(title: "\(minutes) 分钟", action: #selector(pauseTiming(_:)), keyEquivalent: "")
+                option.target = self; option.tag = minutes
+                pauseMenu.addItem(option)
+            }
+        } else {
+            let until = pauseEnd.map { "（\($0.formatted(date: .omitted, time: .shortened)) 自动继续）" } ?? ""
+            _ = add("继续计时" + until, #selector(resumeTiming))
+        }
         section("休息")
         _ = add("现在休息", #selector(restNow))
         _ = add("预览遮罩（10 秒）", #selector(preview))
@@ -474,12 +490,24 @@ final class CoverWindow: NSWindow {
         rebuildMenu(); tick()
     }
     @objc func snoozeViewingReminder() { session.snoozeViewingReminder(); hideViewingReminder(); tick() }
-    @objc func toggle() {
-        enabled.toggle()
-        if enabled { session.resumeTiming(now: currentTime()) }
-        warned = false
+    @objc func pauseTiming(_ sender: NSMenuItem) {
+        enabled = false
+        pauseEnd = currentTime().addingTimeInterval(Double(sender.tag * 60))
         hideWarning(); hideViewingReminder()
         rebuildMenu(); tick()
+    }
+    @objc func resumeTiming() {
+        // The pause may have expired while this menu item was still on screen.
+        guard !enabled else { return }
+        finishPause(); tick()
+    }
+    func finishPause() {
+        enabled = true
+        pauseEnd = nil
+        resumedAt = currentTime()
+        session.resumeTiming(now: currentTime())
+        warned = false
+        rebuildMenu()
     }
     @objc func quit() { cleanup(); NSApp.terminate(nil) }
     @objc func restNow() { session.beginRest(now: currentTime()); tick() }
